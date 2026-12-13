@@ -817,13 +817,13 @@
       <button id="altSignIn" class="gate-alt">Having trouble? Try popup sign-in</button>
       <div id="authErr" class="gate-err"></div>
       <div class="gate-foot">Management access only</div>
-      <div class="gate-ver">v1.42.0 · 2026-10-17</div>
+      <div class="gate-ver">v1.43.0 · 2026-10-17</div>
     </div>
   </div>
 
   <div id="appRoot" style="display:none">
   <header class="topbar">
-    <div class="brand"><span class="brand-logo-wrap"><img id="brandLogo" class="brand-logo" alt="OXEFIT by CoreV"></span><span class="sub">Finance Suite</span><span class="ver-tag">v1.42.0</span></div>
+    <div class="brand"><span class="brand-logo-wrap"><img id="brandLogo" class="brand-logo" alt="OXEFIT by CoreV"></span><span class="sub">Finance Suite</span><span class="ver-tag">v1.43.0</span></div>
     <nav class="tabnav">
       <button data-tab="tab-costing" class="active"><span class="n">01</span>Costing</button>
       <button data-tab="tab-commission"><span class="n">02</span>Commission</button>
@@ -3486,7 +3486,7 @@ const CATS = {
       prod("XP1 APEX · 3 YR","Commercial",54120,40847.08,73999,1.1),
       prod("OxeLEAD data · 2500 sess","Data",3078,1150,3750,1.15)
     ],
-    a:{ consumer:0.5, commercial:0.5, w1yr:0.3, w3yr:0.7, wflow:0.3, wpeak:0.7, nCont:[1,1,1,1], cType:["A","B","A","B"] } },
+    a:{ consumer:0.5, commercial:0.5, w1yr:0.3, w3yr:0.7, wflow:0.3, wpeak:0.7, nCont:[1,1,1,1], cType:["A","B","A","B"], referral:0.05, contrib:0, custom:[{xs1:21,xp1:2},{xs1:21,xp1:2},{xs1:21,xp1:2},{xs1:21,xp1:2}] } },
   gcc:{ key:"gcc", label:"GCC", referral:0, minMode:"derived", minXS1:null, planVariant:"gcc", demo:[1,0,0,0],
     products:[
       prod("PEAK · 1 YR","Consumer",8496.45,6382.39,9996,1.15),
@@ -3499,7 +3499,7 @@ const CATS = {
       prod("XP1 APEX · 3 YR","Commercial",58319.4,44114.85,73999,1.1),
       prod("OxeLEAD data · 2500 sess","Data",3075,1242,3750,1.15)
     ],
-    a:{ consumer:0.5, commercial:0.5, w1yr:0.2, w3yr:0.8, wflow:0.2, wpeak:0.8, nCont:[1,1,1,1], cType:["B","A","A","B"] } }
+    a:{ consumer:0.5, commercial:0.5, w1yr:0.2, w3yr:0.8, wflow:0.2, wpeak:0.8, nCont:[1,1,1,1], cType:["B","A","A","B"], referral:0, contrib:0, custom:[{xs1:21,xp1:2},{xs1:21,xp1:2},{xs1:21,xp1:2},{xs1:21,xp1:2}] } }
 };
 let ACTIVE = "me";
 let showInternal = false;   // reveal CoreV margins on screen (never in external PDF)
@@ -3507,11 +3507,13 @@ let showInternal = false;   // reveal CoreV margins on screen (never in external
 const IDX = {D:0,E:1,F:2,G:3,H:4,I:5,J:6,K:7,L:8};
 
 function derive(cat){
+  const contrib = (cat.a && +cat.a.contrib) || 0;   // OxeFit contribution — reduces OxeFit cost
   cat.products.forEach(p=>{
     p.list = p.msrp*p.mult;               // market list excl VAT
     p.rprofit = p.list - p.transfer;      // reseller profit / unit
     p.rpct = p.rprofit/p.transfer;
-    p.menaMargin = p.transfer - p.oxefit; // CoreV (MENA) margin — internal
+    p.oxeEff = p.oxefit*(1-contrib);      // OxeFit cost after contribution — internal
+    p.menaMargin = p.transfer - p.oxeEff; // CoreV (MENA) margin — internal
     p.menaPct = p.menaMargin/p.transfer;
   });
 }
@@ -3529,11 +3531,19 @@ function allocate(total,w){
 function compute(cat){
   derive(cat);
   const a=cat.a, P=cat.products;
+  const contrib=(+a.contrib)||0;                       // OxeFit contribution — reduces OxeFit cost
+  if(!a.custom) a.custom=[0,1,2,3].map(()=>({xs1:21,xp1:2}));
   // accept ratios entered as percentages (50) or fractions (0.5)
   ['consumer','commercial','w1yr','w3yr','wflow','wpeak'].forEach(k=>{ if(a[k]>1.5) a[k]=a[k]/100; });
   // container plan drives XS1 & XP1 volume per quarter
   const e16=[0,0,0,0], e17=[0,0,0,0];
-  for(let q=0;q<4;q++){ const c=CONT[a.cType[q]], n=(+a.nCont[q]||0); e16[q]=c.xs1*n; e17[q]=c.xp1*n; }
+  for(let q=0;q<4;q++){
+    const n=(+a.nCont[q]||0);
+    let cx,cp;
+    if(a.cType[q]==='X'){ const cu=(a.custom&&a.custom[q])||{xs1:0,xp1:0}; cx=(+cu.xs1)||0; cp=(+cu.xp1)||0; }
+    else { const c=CONT[a.cType[q]]||{xs1:0,xp1:0}; cx=c.xs1; cp=c.xp1; }
+    e16[q]=cx*n; e17[q]=cp*n;
+  }
   const minXS1=e16.reduce((x,y)=>x+y,0), minXP1=e17.reduce((x,y)=>x+y,0);
   // split each quarter's container units across bundles by the mix & weights
   const xs1w=[ a.consumer*a.wpeak*a.w1yr, a.consumer*a.wflow*a.w1yr, a.consumer*a.wpeak*a.w3yr,
@@ -3565,7 +3575,7 @@ function compute(cat){
   let totalToCoreV=0, totalResellerGP=0;
   rows.forEach(r=>{
     const transfer = r.spare?2200 : P[r.p].transfer;
-    const oxe      = r.spare?1500 : P[r.p].oxefit;
+    const oxe      = (r.spare?1500 : P[r.p].oxefit)*(1-contrib);
     const rprofit  = (r.demo||r.spare)?0 : P[r.p].rprofit;
     const units = r.qty.reduce((x,y)=>x+y,0);
     r.transfer=transfer; r.oxe=oxe; r.rprofit=rprofit; r.units=units;
@@ -3578,7 +3588,8 @@ function compute(cat){
   const orderToOxe = quarterOxe.reduce((a,b)=>a+b,0);        // internal
   const quarterTotal = quarterOrder.reduce((a,b)=>a+b,0);    // includes full demo pattern
   const corevGross = quarterTotal - orderToOxe;              // internal
-  const referralPaid = cat.referral*quarterTotal;            // internal
+  const refRate = (a.referral!=null?+a.referral:(cat.referral||0)); // editable referral %
+  const referralPaid = refRate*quarterTotal;                 // internal
   const corevNet = corevGross - referralPaid;                // internal
   return {rows,quarterOrder,minXS1,minXP1,e16,e17,
           totalToCoreV,totalResellerGP,orderToOxe,corevGross,referralPaid,corevNet,quarterTotal};
@@ -3596,7 +3607,8 @@ function render(){
   $("dist-nav").querySelectorAll("button").forEach(b=>b.classList.toggle("active",b.dataset.k===ACTIVE));
   const a=cat.a;
   const pv=x=>Math.round(x*100);   // fraction -> percent for display
-  const contOpts = t => Object.keys(CONT).map(k=>`<option value="${k}" ${a.cType[t]===k?"selected":""}>${CONT[k].label}</option>`).join("");
+  const contOpts = t => Object.keys(CONT).map(k=>`<option value="${k}" ${a.cType[t]===k?"selected":""}>${CONT[k].label}</option>`).join("")
+    + `<option value="X" ${a.cType[t]==='X'?"selected":""}>Customized · set XS1 + XP1</option>`;
 
   // KPI cards
   let kpis = `<div class="dkpis">
@@ -3608,7 +3620,7 @@ function render(){
   let kpisInt = showInternal ? `<div class="dkpis" style="margin-top:12px">
     <div class="dkpi internal"><div class="lbl">Order to OxeFit</div><div class="val">${fmt(m.orderToOxe)}</div><div class="meta">CoreV cost — internal</div></div>
     <div class="dkpi internal"><div class="lbl">CoreV gross</div><div class="val">${fmt(m.corevGross)}</div><div class="meta">order − OxeFit</div></div>
-    <div class="dkpi internal"><div class="lbl">Referral paid</div><div class="val">${fmt(m.referralPaid)}</div><div class="meta">${pct(cat.referral)} of order</div></div>
+    <div class="dkpi internal"><div class="lbl">Referral paid</div><div class="val">${fmt(m.referralPaid)}</div><div class="meta">${pct(a.referral!=null?a.referral:(cat.referral||0))} of order</div></div>
     <div class="dkpi internal"><div class="lbl">CoreV net</div><div class="val">${fmt(m.corevNet)}</div><div class="meta">gross − referral</div></div>
   </div>` : "";
 
@@ -3632,8 +3644,19 @@ function render(){
         ${[0,1,2,3].map(q=>`<input class="yin" type="number" step="1" min="0" data-cont="${q}" value="${a.nCont[q]}">`).join("")}
         <div class="qlbl">Container type</div>
         ${[0,1,2,3].map(q=>`<select class="yin" data-ctype="${q}">${contOpts(q)}</select>`).join("")}
+        <div class="qlbl">Custom units<br><span style="font-weight:400;color:var(--muted);font-size:11px">(per container)</span></div>
+        ${[0,1,2,3].map(q=>{ const cu=(a.custom&&a.custom[q])||{xs1:0,xp1:0}; const on=a.cType[q]==='X'; const dis=on?"":"disabled";
+          return `<div class="split" style="${on?"":"opacity:.45"}">
+            <div class="pcell"><input class="yin" type="number" min="0" step="1" data-custxs1="${q}" value="${(+cu.xs1)||0}" ${dis}><span class="ps">XS1</span></div>
+            <div class="pcell"><input class="yin" type="number" min="0" step="1" data-custxp1="${q}" value="${(+cu.xp1)||0}" ${dis}><span class="ps">XP1</span></div></div>`;
+        }).join("")}
       </div>
-      <div class="note"><span class="ic">i</span><span>XS1 &amp; XP1 volumes are <b>driven by your container plan</b> — Container A = 21 XS1 + 2 XP1, B = 27 XS1 + 0 XP1, C = 0 XS1 + 8 XP1, per quarter × # of containers. The mix &amp; weights split those units across bundles. Change a container or a count and every total updates.</span></div>
+      <div class="note"><span class="ic">i</span><span>XS1 &amp; XP1 volumes are <b>driven by your container plan</b> — Container A = 21 XS1 + 2 XP1, B = 27 XS1 + 0 XP1, C = 0 XS1 + 8 XP1, per quarter × # of containers. Pick <b>Customized</b> on any quarter to type your own XS1 &amp; XP1 per container. The mix &amp; weights split those units across bundles. Change a container or a count and every total updates.</span></div>
+      ${showInternal ? `<div class="blkhead" style="margin-top:18px"><h3>Internal assumptions</h3><span class="why">— affect CoreV economics only · never shown on external exports</span></div>
+      <div class="agrid">
+        <div class="afield"><label>Referral (%) — paid on order</label><div class="pcell" style="max-width:160px"><input class="yin" type="number" step="0.5" min="0" data-a="referral" value="${+(((a.referral!=null?a.referral:(cat.referral||0)))*100).toFixed(2)}"><span class="ps">%</span></div></div>
+        <div class="afield"><label>OxeFit contribution (%) — reduces OxeFit cost</label><div class="pcell" style="max-width:160px"><input class="yin" type="number" step="0.5" min="0" data-a="contrib" value="${+(((a.contrib)||0)*100).toFixed(2)}"><span class="ps">%</span></div></div>
+      </div>` : ""}
     </div></section>`;
 
   // Pricing table
@@ -3641,7 +3664,7 @@ function render(){
   let priceRows="", lastGrp="";
   cat.products.forEach((p,pi)=>{
     if(p.grp!==lastGrp){ priceRows+=`<tr class="grp"><td class="l" colspan="${showInternal?9:6}">${p.grp}</td></tr>`; lastGrp=p.grp; }
-    const extra = showInternal ? `<td class="internal-col">${fmt(p.oxefit)}</td><td class="internal-col">${fmt(p.menaMargin)}</td><td class="internal-col">${pct(p.menaPct)}</td>` : "";
+    const extra = showInternal ? `<td class="internal-col">${fmt(p.oxeEff!=null?p.oxeEff:p.oxefit)}</td><td class="internal-col">${fmt(p.menaMargin)}</td><td class="internal-col">${pct(p.menaPct)}</td>` : "";
     priceRows+=`<tr>
       <td class="l"><span class="bundle">${p.name}</span></td>
       <td><input class="ein" type="number" step="1" min="0" data-pi="${pi}" value="${Math.round(p.transfer)}"></td>
@@ -3714,6 +3737,13 @@ function render(){
   $("dist-body").querySelectorAll("[data-ctype]").forEach(sel=>sel.addEventListener("change",e=>{
     cat.a.cType[+e.target.dataset.ctype]=e.target.value; render(); pushDist();
   }));
+  if(!cat.a.custom) cat.a.custom=[0,1,2,3].map(()=>({xs1:21,xp1:2}));
+  $("dist-body").querySelectorAll("[data-custxs1]").forEach(inp=>inp.addEventListener("change",e=>{
+    const q=+e.target.dataset.custxs1; (cat.a.custom[q]=cat.a.custom[q]||{xs1:0,xp1:0}).xs1=Math.max(0,parseInt(e.target.value)||0); render(); pushDist();
+  }));
+  $("dist-body").querySelectorAll("[data-custxp1]").forEach(inp=>inp.addEventListener("change",e=>{
+    const q=+e.target.dataset.custxp1; (cat.a.custom[q]=cat.a.custom[q]||{xs1:0,xp1:0}).xp1=Math.max(0,parseInt(e.target.value)||0); render(); pushDist();
+  }));
   $("dist-internal").addEventListener("change",e=>{ showInternal=e.target.checked; render(); });
   const tin=$("dist-territory"); if(tin) tin.addEventListener("input",e=>{ cat.territory=e.target.value; pushDist(); });
   $("dist-pdf-ext").addEventListener("click",()=>distPDF(false));
@@ -3758,7 +3788,7 @@ function distPDF(internal){
     ? [["Bundle","Dealer price","Market list","MSRP floor","Profit/unit","Margin %","OxeFit cost","CoreV margin","CoreV %"]]
     : [["Bundle","Dealer price","Market list","MSRP floor","Your profit/unit","Your margin %"]];
   const priceBody = cat.products.map(p=> internal
-    ? [p.name,fmt(p.transfer),fmt(p.list),fmt(p.msrp),fmt(p.rprofit),pct(p.rpct),fmt(p.oxefit),fmt(p.menaMargin),pct(p.menaPct)]
+    ? [p.name,fmt(p.transfer),fmt(p.list),fmt(p.msrp),fmt(p.rprofit),pct(p.rpct),fmt(p.oxeEff!=null?p.oxeEff:p.oxefit),fmt(p.menaMargin),pct(p.menaPct)]
     : [p.name,fmt(p.transfer),fmt(p.list),fmt(p.msrp),fmt(p.rprofit),pct(p.rpct)]);
   doc.autoTable({ startY:y, head:priceHead, body:priceBody, theme:"grid", margin:{left:M,right:M},
     styles:{font:"helvetica",fontSize:8,cellPadding:4,textColor:[27,39,64],lineColor:[228,233,242]},
@@ -3856,7 +3886,7 @@ async function distXLSX(internal){
       sc(C+rPp,{formula:`${C}${rP}/${C}${rT}`},{num:PCT,align:'right',fill:GREEN,color:GREENT,bold:true});
       if(internal){ const rO=rPp+1,rCm=rPp+2,rCp=rPp+3;
         sc('A'+rO,'OxeFit cost (CoreV) — internal',{bold:true,color:AMBER}); sc('A'+rCm,'CoreV margin $ — internal',{bold:true,color:AMBER}); sc('A'+rCp,'CoreV margin % — internal',{bold:true,color:AMBER});
-        sc(C+rO,p.oxefit,{num:MONEY,align:'right',color:AMBER});
+        sc(C+rO,(p.oxeEff!=null?p.oxeEff:p.oxefit),{num:MONEY,align:'right',color:AMBER});
         sc(C+rCm,{formula:`${C}${rT}-${C}${rO}`},{num:MONEY,align:'right',color:AMBER});
         sc(C+rCp,{formula:`${C}${rCm}/${C}${rT}`},{num:PCT,align:'right',color:AMBER});
       }
@@ -3894,7 +3924,7 @@ async function distXLSX(internal){
   if(internal){ rOx=rPp+1; const rCm=rPp+2,rCp=rPp+3;
     s2('A'+rOx,'OxeFit cost (CoreV) — internal',{bold:true,color:AMBER}); s2('A'+rCm,'CoreV margin $ — internal',{bold:true,color:AMBER}); s2('A'+rCp,'CoreV margin % — internal',{bold:true,color:AMBER});
     P.forEach((p,i)=>{ const C=col(i);
-      s2(C+rOx,p.oxefit,{num:MONEY,align:'right',color:AMBER});
+      s2(C+rOx,(p.oxeEff!=null?p.oxeEff:p.oxefit),{num:MONEY,align:'right',color:AMBER});
       s2(C+rCm,{formula:`${C}${rTr}-${C}${rOx}`},{num:MONEY,align:'right',color:AMBER});
       s2(C+rCp,{formula:`${C}${rCm}/${C}${rTr}`},{num:PCT,align:'right',color:AMBER});
     });
@@ -3912,7 +3942,7 @@ async function distXLSX(internal){
   s2('A'+rMix,'% CONSUMER : COMMERCIAL',{}); s2('B'+rMix,a.consumer,{num:PCT,align:'center',fill:YELL}); s2('C'+rMix,a.commercial,{num:PCT,align:'center',fill:YELL});
   s2('D'+rMix,'# of Container',{bold:true,align:'right'}); a.nCont.forEach((v,i)=>s2(String.fromCharCode(69+i)+rMix,v,{align:'center',fill:YELL})); s2('I'+rMix,{formula:`SUM(E${rMix}:H${rMix})`},{align:'center',bold:true});
   s2('A'+rW,'Weight 1 YR vs 3 YR',{}); s2('B'+rW,a.w1yr,{num:PCT,align:'center',fill:YELL}); s2('C'+rW,a.w3yr,{num:PCT,align:'center',fill:YELL});
-  s2('D'+rW,'Container Type',{bold:true,align:'right'}); a.cType.forEach((v,i)=>s2(String.fromCharCode(69+i)+rW,"Container "+v,{align:'center',fill:YELL,size:9}));
+  s2('D'+rW,'Container Type',{bold:true,align:'right'}); a.cType.forEach((v,i)=>s2(String.fromCharCode(69+i)+rW,(v==='X'?'Custom':'Container '+v),{align:'center',fill:YELL,size:9}));
   s2('A'+rFp,'FLOW vs PEAK',{}); s2('B'+rFp,a.wflow,{num:PCT,align:'center',fill:YELL}); s2('C'+rFp,a.wpeak,{num:PCT,align:'center',fill:YELL});
   // commitments
   r=rFp+2; const cH=r;
@@ -3943,9 +3973,11 @@ async function distXLSX(internal){
   r=rTot+2; const kH=r;
   s2('A'+kH,'CONTAINER COMPOSITION',{bold:true}); s2('B'+kH,'XS1',{bold:true,align:'center',fill:GREY}); s2('C'+kH,'XP1',{bold:true,align:'center',fill:GREY});
   const q1t=a.cType[0];
-  [['Container A — XS1 + XP1',21,2,'A'],['Container B — XS1 ONLY',27,0,'B'],['Container C — XP1 ONLY',0,8,'C']].forEach((row,i)=>{ const R=kH+1+i;
+  const legend=[['Container A — XS1 + XP1',21,2,'A'],['Container B — XS1 ONLY',27,0,'B'],['Container C — XP1 ONLY',0,8,'C']];
+  a.cType.forEach((v,qi)=>{ if(v==='X'){ const cu=(a.custom&&a.custom[qi])||{xs1:0,xp1:0}; legend.push(['Custom (Q'+(qi+1)+') — XS1 + XP1',(+cu.xs1)||0,(+cu.xp1)||0,'X'+qi]); } });
+  legend.forEach((row,i)=>{ const R=kH+1+i;
     s2('A'+R,row[0],{}); s2('B'+R,row[1],{align:'center'}); s2('C'+R,row[2],{align:'center'});
-    if(row[3]===q1t) s2('D'+R,'*Selected for 1st Quarter',{color:'FF6B7A93',size:9,border:false});
+    if(row[3]===q1t || (q1t==='X'&&row[3]==='X0')) s2('D'+R,'*Selected for 1st Quarter',{color:'FF6B7A93',size:9,border:false});
   });
 
   const fname="CoreV_Distributor_"+titleTerr.replace(/[^A-Za-z0-9]+/g,"-")+"_"+(internal?"INTERNAL":"external")+".xlsx";
