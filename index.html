@@ -817,13 +817,13 @@
       <button id="altSignIn" class="gate-alt">Having trouble? Try popup sign-in</button>
       <div id="authErr" class="gate-err"></div>
       <div class="gate-foot">Management access only</div>
-      <div class="gate-ver">v1.43.0 · 2026-10-17</div>
+      <div class="gate-ver">v1.44.0 · 2026-10-17</div>
     </div>
   </div>
 
   <div id="appRoot" style="display:none">
   <header class="topbar">
-    <div class="brand"><span class="brand-logo-wrap"><img id="brandLogo" class="brand-logo" alt="OXEFIT by CoreV"></span><span class="sub">Finance Suite</span><span class="ver-tag">v1.43.0</span></div>
+    <div class="brand"><span class="brand-logo-wrap"><img id="brandLogo" class="brand-logo" alt="OXEFIT by CoreV"></span><span class="sub">Finance Suite</span><span class="ver-tag">v1.44.0</span></div>
     <nav class="tabnav">
       <button data-tab="tab-costing" class="active"><span class="n">01</span>Costing</button>
       <button data-tab="tab-commission"><span class="n">02</span>Commission</button>
@@ -1660,9 +1660,9 @@ function render(){
 function publishProducts(){
   try{
     const list=[];
-    DATA.forEach(g=>g.rows.forEach(r=>list.push({sku:r.sku,name:r.name,group:g.group,oxeUnit:(r.cost||0)*G.exch})));
-    SVC.rows.forEach(r=>list.push({sku:r.sku,name:r.name,group:SVC.group,oxeUnit:(r.cost||0)}));
-    window.CoreVProducts=list;
+    DATA.forEach(g=>g.rows.forEach(r=>list.push({sku:r.sku,name:r.name,group:g.group,oxeUnit:(r.cost||0)*G.exch,costUSD:(r.cost||0)})));
+    SVC.rows.forEach(r=>list.push({sku:r.sku,name:r.name,group:SVC.group,oxeUnit:(r.cost||0),costUSD:(r.cost||0)/(G.exch||1)}));
+    window.CoreVProducts=list; window.COREV_EXCH=G.exch;
     window.dispatchEvent(new CustomEvent('corev:products'));
   }catch(_){}
 }
@@ -2127,7 +2127,6 @@ render();
 if(window.CoreVSync) window.CoreVSync.register('costing',
   ()=>({G,DATA,SVC,DEAL,DG}),
   env=>{ try{ if(env.G)G=env.G; if(Array.isArray(env.DATA))DATA=env.DATA; if(env.SVC&&Array.isArray(env.SVC.rows))SVC=env.SVC; if(env.DEAL&&Array.isArray(env.DEAL.items))DEAL=env.DEAL; if(env.DG&&typeof env.DG==='object'){ DG=Object.assign(DG,env.DG); if(!DG.disc)DG.disc={}; } bindGlobals(); render(); renderDeal(); renderDealer(); }catch(_){} });
-
 
 })();</script>
 <script>(function(){
@@ -3471,6 +3470,25 @@ const R = x => x>=0 ? Math.floor(x+0.5) : Math.ceil(x-0.5);   // Excel ROUND
 // container composition (both regions share the same table)
 const CONT = { A:{xs1:21,xp1:2,label:"Container A · XS1 + XP1"}, B:{xs1:27,xp1:0,label:"Container B · XS1 only"}, C:{xs1:0,xp1:8,label:"Container C · XP1 only"} };
 
+// OxeFit cost single source of truth = Costing tab › Catalog & portfolio (published as window.CoreVProducts).
+// Both regions map, by product order, to these catalog SKUs; cost is taken in USD (= catalog AED ÷ exchange rate).
+const OXE_SKU = [
+  "MENA-XS1-PEAK-XFIT-12MO",       // PEAK · 1 YR
+  "MENA-XS1-FLOW-XFIT-12MO",       // FLOW · 1 YR
+  "MENA-XS1-PEAK-PLUS-XFIT-36MO",  // PEAK-PLUS · 3 YR
+  "MENA-XS1-FLOW-PLUS-XFIT-36MO",  // FLOW-PLUS · 3 YR
+  "MENA-XP1-XFIT-3YR",             // XP1 XFIT · 3 YR
+  "MENA-XS1-PEAK-PLUS-APEX-36MO",  // PEAK-PLUS APEX · 3 YR
+  "MENA-XS1-FLOW-PLUS-APEX-36MO",  // FLOW-PLUS APEX · 3 YR
+  "MENA-XP1-APEX-3YR",             // XP1 APEX · 3 YR
+  "MENA-MEM-XLEAD-2500-SESS"       // OxeLEAD data · 2500 sess
+];
+function catalogOxeUSD(){
+  const map={};
+  (window.CoreVProducts||[]).forEach(x=>{ if(x&&x.sku){ map[x.sku] = (x.costUSD!=null) ? x.costUSD : (x.oxeUnit!=null ? x.oxeUnit/(window.COREV_EXCH||3.67) : null); } });
+  return map;
+}
+
 // product master per region (order = D..L from the workbook)
 function prod(name,grp,transfer,oxefit,msrp,mult){ return {name,grp,transfer,oxefit,msrp,mult}; }
 const CATS = {
@@ -3508,12 +3526,15 @@ const IDX = {D:0,E:1,F:2,G:3,H:4,I:5,J:6,K:7,L:8};
 
 function derive(cat){
   const contrib = (cat.a && +cat.a.contrib) || 0;   // OxeFit contribution — reduces OxeFit cost
-  cat.products.forEach(p=>{
+  const cmap = catalogOxeUSD();                       // OxeFit cost (USD) from Costing catalog
+  cat.products.forEach((p,i)=>{
     p.list = p.msrp*p.mult;               // market list excl VAT
     p.rprofit = p.list - p.transfer;      // reseller profit / unit
     p.rpct = p.rprofit/p.transfer;
-    p.oxeEff = p.oxefit*(1-contrib);      // OxeFit cost after contribution — internal
-    p.menaMargin = p.transfer - p.oxeEff; // CoreV (MENA) margin — internal
+    const sku=OXE_SKU[i];
+    p.oxeBase = (sku && cmap[sku]!=null) ? cmap[sku] : p.oxefit;  // single source: Costing catalog (USD), fallback to seed
+    p.oxeEff = p.oxeBase*(1-contrib);     // OxeFit cost after contribution — internal
+    p.menaMargin = p.transfer - p.oxeEff; // CoreV margin — internal
     p.menaPct = p.menaMargin/p.transfer;
   });
 }
@@ -3575,7 +3596,7 @@ function compute(cat){
   let totalToCoreV=0, totalResellerGP=0;
   rows.forEach(r=>{
     const transfer = r.spare?2200 : P[r.p].transfer;
-    const oxe      = (r.spare?1500 : P[r.p].oxefit)*(1-contrib);
+    const oxe      = (r.spare?1500 : (P[r.p].oxeBase!=null?P[r.p].oxeBase:P[r.p].oxefit))*(1-contrib);
     const rprofit  = (r.demo||r.spare)?0 : P[r.p].rprofit;
     const units = r.qty.reduce((x,y)=>x+y,0);
     r.transfer=transfer; r.oxe=oxe; r.rprofit=rprofit; r.units=units;
@@ -4002,6 +4023,8 @@ if(window.CoreVSync) window.CoreVSync.register('distributor',
 
 renderNav();
 render();
+// OxeFit cost is owned by the Costing catalog — re-render when it changes
+window.addEventListener('corev:products', ()=>{ try{ if($("dist-body")) render(); }catch(_){} });
 
 })();</script>
 <script>(function(){
